@@ -711,7 +711,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1288,6 +1288,43 @@ dependencies = [
  "async-trait",
  "bigdecimal",
  "bitflags 2.13.1",
+ "byteorder",
+ "bytes",
+ "core-foundation",
+ "dns-lookup",
+ "encoding_rs",
+ "futures",
+ "half",
+ "hostname",
+ "libc",
+ "native-tls",
+ "openssl",
+ "pretty-hex",
+ "security-framework",
+ "security-framework-sys",
+ "socket2 0.5.10",
+ "thiserror",
+ "tokio",
+ "tokio-native-tls",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "winapi",
+ "windows 0.58.0",
+ "windows-sys 0.59.0",
+ "x509-parser",
+ "zeroize",
+]
+
+[[package]]
+name = "mssql-tds"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da2868effee59c48ec437410b27617333a1f8500bcfbf97b5500c179475fb883"
+dependencies = [
+ "async-trait",
+ "bigdecimal",
+ "bitflags 2.13.1",
  "block2",
  "byteorder",
  "bytes",
@@ -1328,7 +1365,7 @@ dependencies = [
  "chrono",
  "deadpool 0.12.3",
  "futures-core",
- "mssql-tds",
+ "mssql-tds 0.4.0",
  "rust_decimal",
  "serde_json",
  "thiserror",
@@ -2027,7 +2064,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2257,7 +2294,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2284,7 +2321,7 @@ dependencies = [
  "chrono",
  "deadpool 0.13.1",
  "infer",
- "mssql-tds",
+ "mssql-tds 0.5.0",
  "mssql-tiberius-bridge",
  "once_cell",
  "openssl",
@@ -2424,7 +2461,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
