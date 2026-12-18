@@ -5,6 +5,7 @@ pub mod metadata;
 pub mod query;
 pub mod query_templates;
 pub mod routines;
+pub mod sessions;
 pub mod triggers;
 pub mod users;
 pub mod views;

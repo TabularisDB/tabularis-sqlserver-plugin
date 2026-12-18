@@ -96,7 +96,10 @@
     "manage_tables": true,
     "readonly": false,
     "supports_ssl": true,
-    "explain": true
+    "explain": true,
+    "server_sessions": true,
+    "server_session_cancel": false,
+    "server_session_blocking_chains": true
   },
   "ui_extensions": [
     {
