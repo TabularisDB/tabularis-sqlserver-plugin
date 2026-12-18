@@ -10,13 +10,14 @@ use crate::driver::helpers::{
     build_update_composite_sql_with_expression, qualify, raw_sql_expression,
 };
 use crate::driver::{
-    acquire, blob, ddl, execute_on_connection, explain, helpers, introspection, routines, triggers,
-    users,
+    acquire, blob, ddl, execute_on_connection, explain, helpers, introspection, routines, sessions,
+    triggers, users,
 };
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DbPrivilegeCatalog,
     DbUserGrantSet, DbUserInfo, ForeignKey, Index, PkMap, QueryResult, RoutineCallArg, RoutineInfo,
-    RoutineParameter, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    RoutineParameter, ServerSession, ServerSessionWaitsResult, TableColumn, TableInfo, TableSchema,
+    TriggerInfo, ViewInfo,
 };
 
 pub async fn test_connection(params: &ConnectionParams) -> Result<(), String> {
@@ -796,4 +797,29 @@ pub async fn get_ai_schema_context(
         tables,
         total_table_count,
     })
+}
+
+// --- Server sessions and blocking chains ------------------------------------
+
+pub async fn list_server_sessions(params: &ConnectionParams) -> Result<Vec<ServerSession>, String> {
+    let mut conn = acquire(params).await?;
+    sessions::list_server_sessions(&mut conn).await
+}
+
+pub async fn list_server_session_waits(
+    params: &ConnectionParams,
+) -> Result<ServerSessionWaitsResult, String> {
+    let mut conn = acquire(params).await?;
+    Ok(sessions::list_server_session_waits(&mut conn).await)
+}
+
+pub async fn terminate_server_session(
+    params: &ConnectionParams,
+    session_id: &str,
+) -> Result<(), String> {
+    // Validate before acquiring a pooled connection so malformed SPIDs fail
+    // fast without opening a socket.
+    sessions::parse_sqlserver_spid(session_id)?;
+    let mut conn = acquire(params).await?;
+    sessions::terminate_server_session(&mut conn, session_id).await
 }
