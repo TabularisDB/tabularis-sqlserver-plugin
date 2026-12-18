@@ -8,9 +8,11 @@ use crate::driver::pool::BridgeConnection;
 use crate::models::{ServerSession, ServerSessionWait, ServerSessionWaitsResult};
 
 /// Active user sessions from `sys.dm_exec_sessions`, joined with their active
-/// request, primary connection (deduplicated for MARS), and current/most-recent
-/// SQL text. Excludes system processes (`is_user_process = 0`) and the
-/// plugin's own observer session (`@@SPID`).
+/// request, primary connection (deduplicated for MARS), and active request SQL
+/// text. Uses only the current request's `command` and `sql_handle` so sleeping
+/// connections report `NULL` for both while remaining visible in the unfiltered
+/// list (e.g. as idle blockers). Excludes system processes (`is_user_process = 0`)
+/// and the plugin's own observer session (`@@SPID`).
 pub(crate) const SQLSERVER_SESSIONS_SQL: &str = r#"
 SELECT
     CAST(s.session_id AS NVARCHAR(20)) AS id,
@@ -25,7 +27,7 @@ SELECT
         ELSE NULL
     END AS host,
     DB_NAME(COALESCE(r.database_id, s.database_id)) AS database_name,
-    COALESCE(NULLIF(r.command, N''), NULLIF(s.program_name, N'')) AS command,
+    NULLIF(r.command, N'') AS command,
     COALESCE(NULLIF(r.status, N''), NULLIF(s.status, N'')) AS state,
     NULLIF(r.wait_type, N'') AS wait_type,
     CASE
@@ -40,21 +42,51 @@ LEFT JOIN sys.dm_exec_requests AS r
 OUTER APPLY (
     SELECT TOP (1)
         conn.client_net_address,
-        conn.client_tcp_port,
-        conn.most_recent_sql_handle
+        conn.client_tcp_port
     FROM sys.dm_exec_connections AS conn
     WHERE conn.session_id = s.session_id
     ORDER BY
         CASE WHEN conn.parent_connection_id IS NULL THEN 0 ELSE 1 END ASC,
         conn.connect_time ASC
 ) AS c
-OUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, c.most_recent_sql_handle)) AS t
+OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS t
 WHERE s.is_user_process = 1
   AND s.session_id <> @@SPID
 ORDER BY
     CASE WHEN r.total_elapsed_time IS NULL THEN 1 ELSE 0 END ASC,
     r.total_elapsed_time DESC,
     s.session_id ASC
+"#;
+
+/// Engine- and version-appropriate DMV visibility check for
+/// `sys.dm_exec_requests`. Without this permission SQL Server silently filters
+/// `sys.dm_exec_requests` to the caller's own session instead of raising an
+/// error, which would otherwise look like `available` with zero waits.
+pub(crate) const SQLSERVER_WAITS_VISIBILITY_SQL: &str = r#"
+SELECT CAST(
+    CASE
+        WHEN CAST(SERVERPROPERTY('EngineEdition') AS INT) = 5 THEN
+            CASE
+                WHEN COALESCE(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DATABASE PERFORMANCE STATE'), 0) = 1
+                  OR COALESCE(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DATABASE STATE'), 0) = 1
+                THEN 1
+                ELSE 0
+            END
+        WHEN CAST(CAST(SERVERPROPERTY('ProductMajorVersion') AS NVARCHAR(16)) AS INT) >= 16 THEN
+            CASE
+                WHEN COALESCE(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE'), 0) = 1
+                  OR COALESCE(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE'), 0) = 1
+                THEN 1
+                ELSE 0
+            END
+        ELSE
+            CASE
+                WHEN COALESCE(HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE'), 0) = 1
+                THEN 1
+                ELSE 0
+            END
+    END AS INT
+) AS has_visibility
 "#;
 
 /// Inter-session blocking wait edges from `sys.dm_exec_requests`.
@@ -187,6 +219,29 @@ pub async fn list_server_sessions(
 }
 
 pub async fn list_server_session_waits(conn: &mut BridgeConnection) -> ServerSessionWaitsResult {
+    let visibility_rows = match conn.simple_query(SQLSERVER_WAITS_VISIBILITY_SQL).await {
+        Ok(result) => result.into_first_result(),
+        Err(formatted) => {
+            return if is_permission_error_message(&formatted) {
+                ServerSessionWaitsResult::insufficient_privileges(Some(formatted))
+            } else {
+                ServerSessionWaitsResult::unavailable(Some(formatted))
+            };
+        }
+    };
+
+    let has_visibility = visibility_rows
+        .first()
+        .and_then(|row| row.get::<i32, _>(0))
+        .unwrap_or(0)
+        == 1;
+
+    if !has_visibility {
+        return ServerSessionWaitsResult::insufficient_privileges(Some(
+            "Insufficient SQL Server privileges to inspect blocking chains (requires VIEW SERVER PERFORMANCE STATE or VIEW SERVER STATE).".to_string(),
+        ));
+    }
+
     let rows = match conn.simple_query(SQLSERVER_BLOCKING_WAITS_SQL).await {
         Ok(result) => result.into_first_result(),
         Err(formatted) => {

@@ -99,6 +99,18 @@ fn permission_error_classification_detects_view_server_state_denials() {
 fn session_queries_exclude_observer_spid_and_self_waits() {
     assert!(SQLSERVER_SESSIONS_SQL.contains("s.is_user_process = 1"));
     assert!(SQLSERVER_SESSIONS_SQL.contains("s.session_id <> @@SPID"));
+    assert!(SQLSERVER_SESSIONS_SQL.contains("NULLIF(r.command, N'') AS command"));
+    assert!(SQLSERVER_SESSIONS_SQL.contains("sys.dm_exec_sql_text(r.sql_handle)"));
+    assert!(!SQLSERVER_SESSIONS_SQL.contains("most_recent_sql_handle"));
+    assert!(!SQLSERVER_SESSIONS_SQL.contains("program_name"));
+
+    assert!(SQLSERVER_WAITS_VISIBILITY_SQL.contains("EngineEdition"));
+    assert!(SQLSERVER_WAITS_VISIBILITY_SQL.contains("ProductMajorVersion"));
+    assert!(SQLSERVER_WAITS_VISIBILITY_SQL.contains("VIEW SERVER PERFORMANCE STATE"));
+    assert!(SQLSERVER_WAITS_VISIBILITY_SQL.contains("VIEW SERVER STATE"));
+    assert!(SQLSERVER_WAITS_VISIBILITY_SQL.contains("VIEW DATABASE PERFORMANCE STATE"));
+    assert!(SQLSERVER_WAITS_VISIBILITY_SQL.contains("VIEW DATABASE STATE"));
+
     assert!(SQLSERVER_BLOCKING_WAITS_SQL.contains("r.blocking_session_id > 0"));
     assert!(SQLSERVER_BLOCKING_WAITS_SQL.contains("r.session_id <> @@SPID"));
     assert!(SQLSERVER_BLOCKING_WAITS_SQL.contains("r.blocking_session_id <> @@SPID"));
@@ -110,6 +122,10 @@ fn manifest_declares_server_sessions_and_blocking_chains_capabilities() {
     let manifest: Value =
         serde_json::from_str(include_str!("../../../.tabularium")).expect("valid .tabularium");
     assert_eq!(manifest["capabilities"]["server_sessions"], json!(true));
+    assert_eq!(
+        manifest["capabilities"]["server_session_cancel"],
+        json!(false)
+    );
     assert_eq!(
         manifest["capabilities"]["server_session_blocking_chains"],
         json!(true)
