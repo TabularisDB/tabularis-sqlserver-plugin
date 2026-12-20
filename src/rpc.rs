@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::connection::resolve_connection_params;
 use crate::driver::error::redact_connection_secrets;
 use crate::handlers::{
-    blob, crud, ddl, metadata, query, query_templates, routines, triggers, users, views,
+    blob, crud, ddl, metadata, query, query_templates, routines, sessions, triggers, users, views,
 };
 use crate::models::ConnectionParams;
 use crate::{pool_manager, settings};
@@ -34,6 +34,10 @@ const NOT_IMPLEMENTED: &[(&str, &str)] = &[
     (
         "refresh_materialized_view",
         "SQL Server indexed views are maintained synchronously and cannot be refreshed as materialized views",
+    ),
+    (
+        "cancel_server_session",
+        "SQL Server cannot cancel another session's query without terminating the session; use terminate_server_session (KILL) instead",
     ),
 ];
 
@@ -138,6 +142,11 @@ pub async fn handle_line(line: &str) -> Value {
         "get_create_foreign_key_sql" => ddl::get_create_foreign_key_sql(id, &params).await,
         "drop_index" => ddl::drop_index(id, &params).await,
         "drop_foreign_key" => ddl::drop_foreign_key(id, &params).await,
+
+        // Server sessions and blocking chains.
+        "list_server_sessions" => sessions::list_server_sessions(id, &params).await,
+        "list_server_session_waits" => sessions::list_server_session_waits(id, &params).await,
+        "terminate_server_session" => sessions::terminate_server_session(id, &params).await,
 
         other => match not_implemented_reason(other) {
             Some(reason) => not_implemented(id, other, reason),
@@ -293,6 +302,10 @@ mod tests {
         "get_ai_schema_context",
         "get_all_columns_batch",
         "get_all_foreign_keys_batch",
+        "list_server_sessions",
+        "list_server_session_waits",
+        "cancel_server_session",
+        "terminate_server_session",
     ];
 
     fn dispatched_match_arms() -> BTreeSet<&'static str> {
