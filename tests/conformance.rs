@@ -211,6 +211,44 @@ pub struct DbUserGrantSet {
     pub privileges: Vec<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSession {
+    pub id: String,
+    pub user: String,
+    pub host: Option<String>,
+    pub database: Option<String>,
+    pub command: Option<String>,
+    pub state: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub query: Option<String>,
+    #[serde(default)]
+    pub is_current: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockingWaitsStatus {
+    Available,
+    Unsupported,
+    InsufficientPrivileges,
+    Unavailable,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSessionWait {
+    pub waiting_session_id: String,
+    pub blocking_session_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSessionWaitsResult {
+    pub status: BlockingWaitsStatus,
+    #[serde(default)]
+    pub waits: Vec<ServerSessionWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
 // END verbatim host model definitions.
 
 #[derive(Debug, Deserialize)]
@@ -309,6 +347,7 @@ fn every_recorded_result_deserializes_into_the_host_target() {
             "save_blob_to_file",
             "drop_index",
             "drop_foreign_key",
+            "terminate_server_session",
         ],
         &mut checked,
     );
@@ -366,6 +405,8 @@ fn every_recorded_result_deserializes_into_the_host_target() {
     assert_deserializes::<QueryResult>(&["execute_query"], &mut checked);
     assert_deserializes::<Vec<BatchStatementResult>>(&["execute_query_batch"], &mut checked);
     assert_deserializes::<RawExplainOutput>(&["explain_query"], &mut checked);
+    assert_deserializes::<Vec<ServerSession>>(&["list_server_sessions"], &mut checked);
+    assert_deserializes::<ServerSessionWaitsResult>(&["list_server_session_waits"], &mut checked);
 
     assert_eq!(checked, implemented_methods());
 }
