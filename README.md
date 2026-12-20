@@ -62,6 +62,7 @@ This plugin enables Tabularis to connect to SQL Server instances, providing sche
 - Microsoft's `mssql-tds` protocol implementation through `mssql-tiberius-bridge`, with `deadpool` connection pooling, session reset (`sp_reset_connection`), startup scripts, and pool lifecycle handling
 - Schema, table, column, PK/FK, index, view, routine, and trigger introspection
 - Query execution with pagination, CTE/DML classification, multiple result sets, and session-preserving batches
+- Server session inspection, blocking chains, and session termination on compatible hosts
 - Driver-owned SELECT/UPDATE/DELETE previews on hosts supporting optional [SQL templates](docs/query-templates.md), including SQL Server `TOP` syntax
 - Accurate affected rows, including multi-statement DML and DML `OUTPUT`
 - INSERT/UPDATE/DELETE with composite primary keys and safe `IDENTITY_INSERT` recovery
@@ -381,6 +382,7 @@ remaining pools.
 | Lifecycle and connection | `initialize`, `shutdown`, `ping`, `test_connection`, database discovery |
 | Schema metadata | Schemas, tables, columns, keys, indexes, views, routines, triggers, snapshots, and batch metadata |
 | Query execution | Paginated queries, session-preserving batches, affected rows, and Visual EXPLAIN |
+| Server sessions | `list_server_sessions`, `list_server_session_waits`, and `terminate_server_session` |
 | Row editing | Insert, update, and delete with composite primary keys and type-aware values |
 | DDL | Table, column, index, foreign-key, view, routine, and trigger generation or lifecycle operations |
 | BLOBs | Raw file export and bounded MIME-sniffed data-URL preview |
@@ -392,7 +394,8 @@ remaining pools.
 - Primary-key membership changes are disabled: the single-column alteration API cannot safely preserve composite PKs and referencing foreign keys.
 - Custom CA files are rejected explicitly; strict verification uses the system trust store.
 - SQL Server has indexed views, not materialized views. Indexed views are maintained synchronously and have no refresh operation, so `get_materialized_views`, `get_materialized_view_columns`, `get_materialized_view_definition`, and `refresh_materialized_view` deliberately return `-32601` rather than pretending the features are equivalent.
-- All host RPC methods outside those four materialized-view operations are implemented, including the courtesy `shutdown` method even though the current host terminates the process directly. Truly unknown JSON-RPC methods return `-32601` with an error naming both the method and the SQL Server plugin.
+- SQL Server cannot cancel a query running in another session independently. The plugin declares `server_session_cancel: false` and returns `-32601` for `cancel_server_session`. Terminating a session with `KILL` disconnects it.
+- The plugin supports `shutdown` even when the host terminates the process directly. Unknown JSON-RPC methods return `-32601` with the method name.
 
 ## Building from Source
 
