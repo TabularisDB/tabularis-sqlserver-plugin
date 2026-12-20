@@ -2691,12 +2691,15 @@ fn blocked_update_waits_respect_server_visibility_permissions() {
     assert_eq!(restricted_before["waits"], json!([]));
 
     // Grant server performance/state visibility and verify the edge becomes visible.
-    plugin.execute(format!(
-        "IF CAST(CAST(SERVERPROPERTY('ProductMajorVersion') AS NVARCHAR(16)) AS INT) >= 16 \
-             GRANT VIEW SERVER PERFORMANCE STATE TO [{LOGIN}]; \
-         ELSE \
-             GRANT VIEW SERVER STATE TO [{LOGIN}];"
-    ));
+    plugin.execute_with(
+        &connection_params_for("master", "ss045-grant"),
+        format!(
+            "IF CAST(CAST(SERVERPROPERTY('ProductMajorVersion') AS NVARCHAR(16)) AS INT) >= 16 \
+                 GRANT VIEW SERVER PERFORMANCE STATE TO [{LOGIN}]; \
+             ELSE \
+                 GRANT VIEW SERVER STATE TO [{LOGIN}];"
+        ),
+    );
     let restricted_after = plugin.call_ok(
         "list_server_session_waits",
         json!({ "params": observer_restricted }),
@@ -2727,6 +2730,7 @@ fn blocked_update_waits_respect_server_visibility_permissions() {
     );
     let _ = waiter_plugin.read_response();
     let _ = blocker_plugin.read_response();
+    plugin.call_ok("shutdown", json!({}));
     plugin.call_ok(
         "drop_db_user",
         json!({ "params": connection_params(), "user": USER, "host": LOGIN }),
