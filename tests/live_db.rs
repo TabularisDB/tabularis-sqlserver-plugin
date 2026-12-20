@@ -2541,3 +2541,198 @@ fn database_user_lifecycle_privilege_diff_roles_and_ownership_guard() {
     ));
     assert_eq!(login["rows"], json!([[0]]));
 }
+
+#[test]
+fn completed_query_on_open_connection_stays_sleeping_with_null_activity() {
+    let mut plugin = Plugin::with_scratch_database();
+    let mut idle_params = connection_params();
+    idle_params["connection_id"] = json!("ss045-idle-session");
+    let mut observer_params = connection_params();
+    observer_params["connection_id"] = json!("ss045-observer");
+
+    let spid_result = plugin.execute_with(&idle_params, "SELECT @@SPID AS spid");
+    let idle_spid = spid_result["rows"][0][0]
+        .as_i64()
+        .expect("idle session SPID")
+        .to_string();
+
+    let sessions = plugin.call_ok("list_server_sessions", json!({ "params": observer_params }));
+    let idle_row = sessions
+        .as_array()
+        .expect("sessions array")
+        .iter()
+        .find(|row| row["id"] == idle_spid)
+        .expect("sleeping open connection must remain visible in unfiltered list");
+
+    assert_eq!(idle_row["state"], json!("sleeping"));
+    assert_eq!(
+        idle_row["command"],
+        Value::Null,
+        "completed query on sleeping session must not populate command: {idle_row}"
+    );
+    assert_eq!(
+        idle_row["query"],
+        Value::Null,
+        "completed query on sleeping session must not populate query: {idle_row}"
+    );
+}
+
+#[test]
+fn blocked_update_waits_respect_server_visibility_permissions() {
+    const LOGIN: &str = "ss045_restricted_login";
+    const USER: &str = "ss045_restricted_user";
+    const PASSWORD: &str = "Ss045!Restricted9";
+
+    let mut plugin = Plugin::with_scratch_database();
+    plugin.execute(format!(
+        "IF DATABASE_PRINCIPAL_ID(N'{USER}') IS NOT NULL DROP USER [{USER}]; \
+         IF SUSER_ID(N'{LOGIN}') IS NOT NULL DROP LOGIN [{LOGIN}];"
+    ));
+    plugin.reset_table(
+        "ss045_lock_target",
+        "id INT PRIMARY KEY, value INT NOT NULL",
+    );
+    plugin.execute(format!(
+        "INSERT INTO [{TEST_SCHEMA}].[ss045_lock_target] VALUES (1, 0)"
+    ));
+    plugin.call_ok(
+        "create_db_user",
+        json!({
+            "params": connection_params(),
+            "user": USER,
+            "host": LOGIN,
+            "password": PASSWORD
+        }),
+    );
+
+    let mut blocker_params = connection_params();
+    blocker_params["connection_id"] = json!("ss045-blocker");
+    let mut waiter_params = connection_params();
+    waiter_params["connection_id"] = json!("ss045-waiter");
+    let mut observer_admin = connection_params();
+    observer_admin["connection_id"] = json!("ss045-admin-observer");
+    let mut observer_restricted = connection_params();
+    observer_restricted["connection_id"] = json!("ss045-restricted-observer");
+    observer_restricted["username"] = json!(LOGIN);
+    observer_restricted["password"] = json!(PASSWORD);
+
+    // Separate plugin instances keep the blocking and waiting requests in flight
+    // concurrently while the main plugin observes waits and permissions.
+    let mut blocker_plugin = Plugin::spawn();
+    let blocker_spid = blocker_plugin.execute_with(&blocker_params, "SELECT @@SPID")["rows"][0][0]
+        .as_i64()
+        .expect("blocker SPID")
+        .to_string();
+    let mut waiter_plugin = Plugin::spawn();
+    let waiter_spid = waiter_plugin.execute_with(&waiter_params, "SELECT @@SPID")["rows"][0][0]
+        .as_i64()
+        .expect("waiter SPID")
+        .to_string();
+
+    let _blocker_req = blocker_plugin.send(
+        "execute_query",
+        json!({
+            "params": blocker_params,
+            "query": format!(
+                "BEGIN TRANSACTION; \
+                 UPDATE [{TEST_SCHEMA}].[ss045_lock_target] SET value = 1 WHERE id = 1; \
+                 WAITFOR DELAY '00:00:15'; \
+                 ROLLBACK"
+            )
+        }),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let _waiter_req = waiter_plugin.send(
+        "execute_query",
+        json!({
+            "params": waiter_params,
+            "query": format!(
+                "UPDATE [{TEST_SCHEMA}].[ss045_lock_target] SET value = 2 WHERE id = 1"
+            )
+        }),
+    );
+
+    // Wait until the admin observer sees the blocking edge.
+    let mut saw_edge = false;
+    for _ in 0..20 {
+        let admin_waits = plugin.call_ok(
+            "list_server_session_waits",
+            json!({ "params": observer_admin }),
+        );
+        assert_eq!(admin_waits["status"], json!("available"));
+        if admin_waits["waits"].as_array().is_some_and(|edges| {
+            edges.iter().any(|edge| {
+                edge["waiting_session_id"] == waiter_spid
+                    && edge["blocking_session_id"] == blocker_spid
+            })
+        }) {
+            saw_edge = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    assert!(
+        saw_edge,
+        "admin observer did not see {waiter_spid} blocked by {blocker_spid}"
+    );
+
+    // Without server state visibility, the restricted login must report
+    // insufficient_privileges rather than silently returning available + [].
+    let restricted_before = plugin.call_ok(
+        "list_server_session_waits",
+        json!({ "params": observer_restricted }),
+    );
+    assert_eq!(
+        restricted_before["status"],
+        json!("insufficient_privileges"),
+        "restricted login must report insufficient_privileges: {restricted_before}"
+    );
+    assert_eq!(restricted_before["waits"], json!([]));
+
+    // Grant server performance/state visibility and verify the edge becomes visible.
+    plugin.execute_with(
+        &connection_params_for("master", "ss045-grant"),
+        format!(
+            "IF CAST(CAST(SERVERPROPERTY('ProductMajorVersion') AS NVARCHAR(16)) AS INT) >= 16 \
+                 GRANT VIEW SERVER PERFORMANCE STATE TO [{LOGIN}]; \
+             ELSE \
+                 GRANT VIEW SERVER STATE TO [{LOGIN}];"
+        ),
+    );
+    let restricted_after = plugin.call_ok(
+        "list_server_session_waits",
+        json!({ "params": observer_restricted }),
+    );
+    assert_eq!(
+        restricted_after["status"],
+        json!("available"),
+        "restricted login after grant must report available: {restricted_after}"
+    );
+    assert!(
+        restricted_after["waits"].as_array().is_some_and(|edges| {
+            edges.iter().any(|edge| {
+                edge["waiting_session_id"] == waiter_spid
+                    && edge["blocking_session_id"] == blocker_spid
+            })
+        }),
+        "restricted login after grant must see the blocking edge: {restricted_after}"
+    );
+
+    // Clean up waiter, blocker, and disposable login.
+    plugin.call_ok(
+        "terminate_server_session",
+        json!({ "params": observer_admin, "session_id": waiter_spid }),
+    );
+    plugin.call_ok(
+        "terminate_server_session",
+        json!({ "params": observer_admin, "session_id": blocker_spid }),
+    );
+    let _ = waiter_plugin.read_response();
+    let _ = blocker_plugin.read_response();
+    plugin.call_ok("shutdown", json!({}));
+    plugin.call_ok(
+        "drop_db_user",
+        json!({ "params": connection_params(), "user": USER, "host": LOGIN }),
+    );
+}
