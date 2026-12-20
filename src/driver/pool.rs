@@ -1,11 +1,9 @@
 //! mssql-tds connection pool primitives.
 //!
-//! Pools `mssql_tiberius_bridge::Client` objects (Microsoft's `mssql-tds`
-//! protocol implementation behind a tiberius-compatible API) via a custom
-//! deadpool manager.
+//! Pool native TDS clients to support explicit NTLM credentials alongside
+//! SQL logins and platform integrated authentication.
 //!
-//! Auth is username/password or Windows/Kerberos (`integrated_auth`). TLS
-//! uses Tabularis' shared `ssl_mode`: `disable` turns encryption off,
+//! TLS uses Tabularis' shared `ssl_mode`. The `disable` mode prefers plaintext,
 //! `verify-full` requires the system trust store and hostname verification,
 //! `require` encrypts while accepting the server certificate, and `prefer`
 //! requests encrypted local-development-compatible connections.
@@ -20,15 +18,81 @@ use crate::driver::ntlm::NtlmProvider;
 use crate::models::ConnectionParams;
 use crate::settings::PluginSettings;
 use deadpool::managed::{Manager, Metrics, RecycleError, RecycleResult};
-use mssql_tiberius_bridge::TdsClient;
-use mssql_tiberius_bridge::{
-    AuthMethod, Client, Config, EncryptionLevel, Error, ExecuteResult, QueryResult, ToSql,
+use mssql_rs::{
+    query::build_params, row::RowSchema, AuthMethod, Config, EncryptionLevel, Error, Row,
+    TdsClient, ToSql,
 };
+use mssql_tds::connection::{
+    client_context::ClientContext,
+    tds_client::{ResultSet, StatementResult},
+};
+use mssql_tds::connection_provider::tds_connection_provider::TdsConnectionProvider;
 use tokio::time::timeout;
 
-/// A live bridge client with the query timeout snapshotted by its pool.
+/// The high-level driver cannot pass a custom SSPI provider to Client::connect.
+/// Keep its configuration mapping, then install the provider on the TDS context.
+#[derive(Clone)]
+pub struct ConnectionConfig {
+    datasource: String,
+    context: ClientContext,
+}
+
+impl std::fmt::Debug for ConnectionConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionConfig")
+            .field("datasource", &self.datasource)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct BufferedResults(Vec<Vec<Row>>);
+
+impl BufferedResults {
+    pub fn into_results(self) -> Vec<Vec<Row>> {
+        self.0
+    }
+
+    pub fn into_first_result(self) -> Vec<Row> {
+        self.0.into_iter().next().unwrap_or_default()
+    }
+}
+
+/// Collect internal queries, including empty sets and trailing DML counts.
+/// Editor queries have a separate, bounded collector that keeps column headers.
+async fn buffered_query(
+    client: &mut TdsClient,
+    sql: String,
+    params: &[&dyn ToSql],
+) -> Result<BufferedResults, Error> {
+    client.close_query().await?;
+    let mut statement = if params.is_empty() {
+        client.execute(sql, ()).await?
+    } else {
+        client
+            .execute_sp_executesql(sql, build_params(params)?, ())
+            .await?
+    };
+    let mut sets = Vec::new();
+    loop {
+        match statement {
+            StatementResult::Rows => {
+                let schema = RowSchema::from_metadata(client.get_metadata());
+                let mut rows = Vec::new();
+                while let Some(values) = client.next_row().await? {
+                    rows.push(Row::from_schema(schema.clone(), values));
+                }
+                sets.push(rows);
+            }
+            StatementResult::NoRows { .. } => {}
+            StatementResult::End => return Ok(BufferedResults(sets)),
+        }
+        statement = client.advance().await?;
+    }
+}
+
+/// A live TDS client with the query timeout snapshotted by its pool.
 pub struct BridgeConnection {
-    client: Client,
+    client: TdsClient,
     query_timeout_seconds: Option<u32>,
     ssl_mode: String,
     recyclable: bool,
@@ -49,25 +113,24 @@ impl BridgeConnection {
         }
     }
 
-    async fn simple_query_raw(&mut self, sql: impl Into<String>) -> Result<QueryResult, Error> {
-        let operation = self.client.simple_query(sql.into());
-        Self::with_query_timeout(self.query_timeout_seconds, operation).await
-    }
-
-    pub async fn simple_query(&mut self, sql: impl Into<String>) -> Result<QueryResult, String> {
-        let result = self.simple_query_raw(sql).await;
-        self.discard_if_transaction_open();
-        self.format_result(result)
+    pub async fn simple_query(
+        &mut self,
+        sql: impl Into<String>,
+    ) -> Result<BufferedResults, String> {
+        self.query(sql, &[]).await
     }
 
     pub async fn query(
         &mut self,
         sql: impl Into<String>,
         params: &[&dyn ToSql],
-    ) -> Result<QueryResult, String> {
-        let operation = self.client.query(sql.into(), params);
+    ) -> Result<BufferedResults, String> {
+        // A dropped future may leave a partially read packet. Only restore
+        // eligibility after a completed operation on a clean session.
+        let reusable = std::mem::take(&mut self.recyclable);
+        let operation = buffered_query(&mut self.client, sql.into(), params);
         let result = Self::with_query_timeout(self.query_timeout_seconds, operation).await;
-        self.discard_if_transaction_open();
+        self.recyclable = reusable && !self.client.has_active_transaction();
         self.format_result(result)
     }
 
@@ -75,24 +138,13 @@ impl BridgeConnection {
         &mut self,
         sql: impl Into<String>,
         params: &[&dyn ToSql],
-    ) -> Result<ExecuteResult, String> {
-        let operation = self.client.execute(sql.into(), params);
-        let result = Self::with_query_timeout(self.query_timeout_seconds, operation).await;
-        self.discard_if_transaction_open();
-        self.format_result(result)
-    }
-
-    fn discard_if_transaction_open(&mut self) {
-        if self.client.inner_mut().has_active_transaction() {
-            self.recyclable = false;
-        }
+    ) -> Result<(), String> {
+        self.query(sql, params).await.map(drop)
     }
 
     fn format_result<T>(&mut self, result: Result<T, Error>) -> Result<T, String> {
         result.map_err(|error| {
-            if bridge_error_requires_discard(&error)
-                || self.client.inner_mut().has_active_transaction()
-            {
+            if bridge_error_requires_discard(&error) {
                 // Dropping the socket lets SQL Server roll back the
                 // transaction and release temp/session state without trying
                 // to issue reset commands into an errored transaction stream.
@@ -103,7 +155,7 @@ impl BridgeConnection {
     }
 
     pub fn inner_mut(&mut self) -> &mut TdsClient {
-        self.client.inner_mut()
+        &mut self.client
     }
 
     pub fn query_timeout_seconds(&self) -> Option<u32> {
@@ -115,10 +167,10 @@ impl BridgeConnection {
     }
 }
 
-/// Deadpool `Manager` for bridge connections.
+/// Deadpool `Manager` for native TDS connections.
 #[derive(Debug, Clone)]
 pub struct BridgeManager {
-    config: Config,
+    config: ConnectionConfig,
     startup_script: Option<String>,
     ssl_mode: String,
     connect_timeout: Duration,
@@ -127,7 +179,7 @@ pub struct BridgeManager {
 
 impl BridgeManager {
     pub fn new(
-        config: Config,
+        config: ConnectionConfig,
         startup_script: Option<String>,
         ssl_mode: &str,
         settings: &PluginSettings,
@@ -145,7 +197,8 @@ impl BridgeManager {
 
     async fn apply_startup_script(&self, conn: &mut BridgeConnection) -> Result<(), Error> {
         if let Some(script) = self.startup_script.as_deref() {
-            conn.simple_query_raw(script).await?.into_results();
+            let operation = buffered_query(&mut conn.client, script.to_owned(), &[]);
+            BridgeConnection::with_query_timeout(conn.query_timeout_seconds, operation).await?;
         }
         Ok(())
     }
@@ -157,14 +210,15 @@ impl Manager for BridgeManager {
     type Error = Error;
 
     async fn create(&self) -> Result<Self::Type, Self::Error> {
-        let client = timeout(self.connect_timeout, Client::connect(&self.config))
-            .await
-            .map_err(|_| {
-                Error::Conversion(format!(
-                    "Connection timed out after {} seconds",
-                    self.connect_timeout.as_secs()
-                ))
-            })??;
+        let provider = TdsConnectionProvider {};
+        let connect =
+            provider.create_client(self.config.context.clone(), &self.config.datasource, None);
+        let client = timeout(self.connect_timeout, connect).await.map_err(|_| {
+            Error::Conversion(format!(
+                "Connection timed out after {} seconds",
+                self.connect_timeout.as_secs()
+            ))
+        })??;
         let mut connection = BridgeConnection {
             client,
             query_timeout_seconds: self.query_timeout_seconds,
@@ -176,16 +230,25 @@ impl Manager for BridgeManager {
     }
 
     async fn recycle(&self, conn: &mut Self::Type, _: &Metrics) -> RecycleResult<Self::Error> {
-        if !conn.recyclable || conn.client.inner_mut().has_active_transaction() {
+        if !conn.recyclable
+            || conn.client.is_connection_dead()
+            || conn.client.has_active_transaction()
+        {
             return Err(RecycleError::message(
                 "connection was discarded after an error, timeout, transport failure, or open transaction",
             ));
         }
 
-        conn.client
-            .reset_session()
+        // RESETCONNECTION clears session state but leaves the isolation level.
+        // Drain the reset acknowledgement before applying the startup script.
+        let client = &mut conn.client;
+        client.close_query().await.map_err(Error::from)?;
+        client.prepare_reset_connection(false);
+        client
+            .execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED".into(), ())
             .await
-            .map_err(RecycleError::Backend)?;
+            .map_err(Error::from)?;
+        client.close_query().await.map_err(Error::from)?;
         self.apply_startup_script(conn)
             .await
             .map_err(RecycleError::Backend)?;
@@ -193,29 +256,21 @@ impl Manager for BridgeManager {
     }
 }
 
-/// Build a `mssql_tiberius_bridge::Config` from Tabularis `ConnectionParams`.
+/// Build the TDS connection context from Tabularis `ConnectionParams`.
 ///
-/// Consumes the shared connection fields used by current Tabularis drivers.
-/// Uses `AuthMethod::Integrated` when `integrated_auth` is set, the same with
-/// an [`NtlmProvider`] when `ntlm` is set, else username/password. TLS maps `ssl_mode` onto the bridge's encryption policy.
+/// Explicit NTLM credentials use integrated authentication with a custom
+/// [`NtlmProvider`]. Platform integrated authentication uses the default provider.
 pub fn build_config(
     params: &ConnectionParams,
     settings: &PluginSettings,
-) -> Result<Config, String> {
+) -> Result<ConnectionConfig, String> {
     let params = resolve_connection_params(params)?;
     let mut cfg = Config::new();
     cfg.host(params.host.as_deref().unwrap_or("localhost"));
     cfg.port(params.port.unwrap_or(1433));
     cfg.database(params.database.primary());
-    if params.integrated_auth {
+    if params.integrated_auth || params.ntlm {
         cfg.authentication(AuthMethod::Integrated);
-    } else if params.ntlm {
-        let provider = NtlmProvider::new(
-            params.username.as_deref().unwrap_or(""),
-            params.password.as_deref().unwrap_or(""),
-        )?;
-        cfg.authentication(AuthMethod::Integrated)
-            .security_context_provider(Arc::new(provider));
     } else {
         cfg.authentication(AuthMethod::sql_server(
             params.username.as_deref().unwrap_or("sa"),
@@ -272,7 +327,17 @@ pub fn build_config(
         cfg.trust_cert();
     }
 
-    Ok(cfg)
+    let mut context = cfg.to_client_context();
+    if params.ntlm && !params.integrated_auth {
+        context.security_context_provider = Some(Arc::new(NtlmProvider::new(
+            params.username.as_deref().unwrap_or(""),
+            params.password.as_deref().unwrap_or(""),
+        )?));
+    }
+    Ok(ConnectionConfig {
+        datasource: cfg.datasource_string(),
+        context,
+    })
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use super::*;
+use mssql_rs::DecimalParts;
 use mssql_tds::datatypes::column_values::{SqlMoney, SqlSmallMoney};
-use mssql_tiberius_bridge::DecimalParts;
 
 #[test]
 fn column_type_normalization_resolves_nullable_widths() {
@@ -74,7 +74,8 @@ fn column_type_normalization_covers_fixed_and_big_wire_names() {
         (TdsDataType::Money4, ColumnType::Money4),
         (TdsDataType::BigVarChar, ColumnType::Varchar),
         (TdsDataType::BigChar, ColumnType::Char),
-        (TdsDataType::BigVarBinary, ColumnType::VarBinary),
+        (TdsDataType::VarBinary, ColumnType::VarBinary),
+        (TdsDataType::BigVarBinary, ColumnType::BigVarBin),
         (TdsDataType::BigBinary, ColumnType::Binary),
         (TdsDataType::Json, ColumnType::Json),
         (TdsDataType::Vector, ColumnType::Vector),

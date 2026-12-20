@@ -13,6 +13,7 @@ use crate::driver::pool::BridgeConnection;
 use crate::models::{
     ForeignKey, Index, RoutineInfo, RoutineParameter, TableColumn, TableInfo, TableSchema, ViewInfo,
 };
+use mssql_rs::Row;
 use std::collections::HashMap;
 
 // --- SQL query constants --------------------------------------------------
@@ -466,19 +467,19 @@ pub fn is_string_type(data_type: &str) -> bool {
 
 // --- Async query helpers --------------------------------------------------
 
-fn row_str(row: &mssql_tiberius_bridge::Row, col: &str) -> String {
+fn row_str(row: &Row, col: &str) -> String {
     row.get::<&str, _>(col).unwrap_or("").to_string()
 }
 
-fn row_str_opt(row: &mssql_tiberius_bridge::Row, col: &str) -> Option<String> {
+fn row_str_opt(row: &Row, col: &str) -> Option<String> {
     row.get::<&str, _>(col).map(|s| s.to_string())
 }
 
-fn row_bool(row: &mssql_tiberius_bridge::Row, col: &str) -> bool {
+fn row_bool(row: &Row, col: &str) -> bool {
     row.get::<bool, _>(col).unwrap_or(false)
 }
 
-fn row_i32(row: &mssql_tiberius_bridge::Row, col: &str) -> i32 {
+fn row_i32(row: &Row, col: &str) -> i32 {
     row.get::<i32, _>(col).unwrap_or(0)
 }
 

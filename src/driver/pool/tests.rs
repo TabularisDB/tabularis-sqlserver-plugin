@@ -22,7 +22,7 @@ fn build_config_uses_explicit_host_port() {
         &PluginSettings::default(),
     )
     .expect("config builds");
-    assert_eq!(cfg.get_addr(), "db.internal:1445");
+    assert_eq!(cfg.datasource, "tcp:db.internal,1445");
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn build_config_defaults_host_to_localhost() {
         &PluginSettings::default(),
     )
     .expect("config builds");
-    assert_eq!(cfg.get_addr(), "localhost:1433");
+    assert_eq!(cfg.datasource, "tcp:localhost,1433");
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn build_config_defaults_port_to_1433() {
         &PluginSettings::default(),
     )
     .expect("config builds");
-    assert_eq!(cfg.get_addr(), "localhost:1433");
+    assert_eq!(cfg.datasource, "tcp:localhost,1433");
 }
 
 #[test]
@@ -59,7 +59,8 @@ fn build_config_accepts_integrated_auth_without_credentials() {
     params.username = None;
     params.password = None;
     params.integrated_auth = true;
-    assert!(build_config(&params, &PluginSettings::default()).is_ok());
+    let cfg = build_config(&params, &PluginSettings::default()).unwrap();
+    assert!(cfg.context.security_context_provider.is_none());
 }
 
 #[test]
@@ -67,7 +68,9 @@ fn build_config_accepts_ntlm_credentials() {
     let mut params = base_params(Some("localhost"), Some(1433), "master");
     params.username = Some(r"CONTOSO\alice".into());
     params.ntlm = true;
-    assert!(build_config(&params, &PluginSettings::default()).is_ok());
+    let cfg = build_config(&params, &PluginSettings::default()).unwrap();
+    assert!(cfg.context.clone().security_context_provider.is_some());
+    assert!(!format!("{cfg:?}").contains(params.password.as_deref().unwrap()));
 }
 
 #[test]
@@ -114,12 +117,9 @@ fn build_config_applies_application_name_and_certificate_override() {
     let mut params = base_params(Some("localhost"), Some(1433), "master");
     params.ssl_mode = Some("verify-full".into());
 
-    let debug = format!(
-        "{:?}",
-        build_config(&params, &settings).expect("config builds")
-    );
-    assert!(debug.contains("Tabularis Test"));
-    assert!(debug.contains("trust_cert: true"));
+    let cfg = build_config(&params, &settings).expect("config builds");
+    assert_eq!(cfg.context.application_name, "Tabularis Test");
+    assert!(cfg.context.encryption_options.trust_server_certificate);
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn build_config_accepts_supported_tls_modes() {
         let mut params = base_params(Some("localhost"), Some(1433), "master");
         params.ssl_mode = Some(mode.into());
         let cfg = build_config(&params, &PluginSettings::default()).expect("config builds");
-        assert_eq!(cfg.get_addr(), "localhost:1433");
+        assert_eq!(cfg.datasource, "tcp:localhost,1433");
     }
 }
 

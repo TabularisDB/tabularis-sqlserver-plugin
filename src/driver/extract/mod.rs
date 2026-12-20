@@ -10,29 +10,20 @@ pub mod temporal;
 
 use crate::common::i64_to_json;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
+use mssql_rs::{ColumnType, Row};
 use mssql_tds::datatypes::column_values::ColumnValues;
 use mssql_tds::datatypes::sql_json::SqlJson;
 use mssql_tds::datatypes::sql_vector::SqlVector;
 use mssql_tds::datatypes::sqldatatypes::TdsDataType;
-use mssql_tiberius_bridge::{ColumnType, Row};
 use serde_json::Value;
 use uuid::Uuid;
 
 /// Resolve wire types before dispatching extraction.
 ///
-/// The bridge's preview.3 normalizer handles nullable numeric widths but omits
-/// the fixed `smallmoney`, `char(n)`, and `binary(n)` wire variants. Keep those
-/// corrections local until the pinned bridge can be upgraded deliberately.
+/// The driver handles fixed and nullable widths. CLR types still need the
+/// plugin's lossless binary representation.
 pub fn normalized_column_type(tds_type: TdsDataType, byte_length: usize) -> ColumnType {
     match tds_type {
-        TdsDataType::Money4 => ColumnType::Money4,
-        TdsDataType::BigChar => ColumnType::Char,
-        TdsDataType::BigBinary => ColumnType::Binary,
-        TdsDataType::DateTimeN if byte_length == 4 => ColumnType::Datetime4,
-        // SQL Server's hierarchyid, geography, and geometry arrive as UDT
-        // payloads. The bridge decodes those payloads into ColumnValues::Bytes
-        // but has no UDT ColumnType, so expose their lossless serialized form
-        // through the same BLOB wire representation as binary columns.
         TdsDataType::Udt => ColumnType::BigVarBin,
         other => ColumnType::from_tds_with_length(other, byte_length),
     }

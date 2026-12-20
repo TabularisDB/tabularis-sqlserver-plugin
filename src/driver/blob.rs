@@ -6,7 +6,7 @@
 //! tokens, not user-owned file content.
 
 use base64::Engine as _;
-use mssql_tiberius_bridge::ToSql;
+use mssql_rs::ToSql;
 
 use crate::driver::helpers::{bracket_quote, build_pk_where_clause, qualify, value_to_sql_param};
 use crate::driver::{acquire, introspection};

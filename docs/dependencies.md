@@ -1,42 +1,32 @@
 # Dependency and supply-chain review
 
-Updated 2026-11-09 for the locked `mssql-tiberius-bridge` 0.3.0 release. The
-bridge and protocol dependencies are exact-pinned because the plugin also uses
-the protocol API directly through `Client::inner_mut()`.
+Updated 2026-12-20 for Microsoft's SQL Server driver and TDS protocol 0.5.0.
 
 ## TDS dependency provenance
 
-### `mssql-tiberius-bridge`
+- [`mssql-rs` 0.5.0](https://crates.io/crates/mssql-rs/0.5.0) provides the
+  connection settings, parameter binding, row conversion and column metadata.
+  It replaces `mssql-tiberius-bridge` 0.3.0, which requires TDS 0.4.
+- [`mssql-tds` 0.5.0](https://crates.io/crates/mssql-tds/0.5.0) provides the
+  native client, protocol operations and integrated authentication.
+  Both MIT-licensed crates list [Microsoft's repository](https://github.com/microsoft/mssql-rs)
+  and record the same revision in their published `.cargo_vcs_info.json`.
+  Keep both versions pinned together. Check that `cargo tree -i mssql-tds`
+  resolves one protocol implementation.
 
-- **Resolved version:** [`0.3.0`](https://crates.io/crates/mssql-tiberius-bridge/0.3.0).
-- **Upstream:** [`saurabh500/mssql-tiberius-bridge`](https://github.com/saurabh500/mssql-tiberius-bridge).
-  The MIT-licensed crate provides a Tiberius-compatible API over Microsoft's
-  `mssql-tds` protocol implementation.
-- **Upgrade impact:** 0.3.0 uses `mssql-tds` 0.4.0 and requires Rust 1.97.
-  Updating only the direct protocol dependency leaves two incompatible protocol
-  APIs in the dependency graph. Both pins must move together. The new
-  `EncodedValueTooLong` and `TvpCellSerialization` errors are reported as driver
-  failures, preserving encoded size limits and TVP parameter/row/column context.
-  The plugin's RPC ping still executes `SELECT 1`.
-  Pool recycling continues to use `Client::reset_session()` before reapplying
-  the configured startup script.
-
-### `mssql-tds`
-
-- **Resolved version:** [`0.4.0`](https://crates.io/crates/mssql-tds/0.4.0),
-  the protocol API required by bridge 0.3.0.
-- **Upstream and licence:** Microsoft's
-  [`microsoft/mssql-rs`](https://github.com/microsoft/mssql-rs), MIT.
-- The direct dependency exposes result-set metadata and row iteration not
-  re-exported by the bridge. Its default authentication features remain enabled
-  for Windows/Kerberos support.
+The plugin converts the driver's configuration to a TDS client context and
+installs its explicit NTLM provider there. The high-level driver connection
+API does not expose that hook. Platform integrated authentication uses the
+default provider. The pool sends a native session reset, restores
+`READ COMMITTED` and drains the acknowledgement before running startup SQL.
+The RPC ping still executes `SELECT 1`.
 
 ## Historical review notes
 
 The sections below retain findings from the 2026-08-30 review of preview.3 and
 preview.1. Their issue-status and license-inventory details were not
 re-audited as part of this dependency upgrade; do not treat them as current
-findings for bridge 0.3.0.
+findings for the current driver.
 
 ## Open upstream issues relevant to this plugin
 
@@ -83,15 +73,15 @@ or regressions carry across forks.
 
 ## Upgrade procedure
 
-For future bridge upgrades:
+For future driver upgrades:
 
-1. Read the bridge and protocol changelogs and compare both source tags against
+1. Read the driver and protocol changelogs and compare both source tags against
    the currently recorded versions. Triage issues touching pooling, TLS, query
    draining, metadata, values, or DML counts.
-2. Inspect the bridge manifest and update `mssql-tiberius-bridge` and the
+2. Inspect the driver manifest and update `mssql-rs` and the
    direct `mssql-tds` pin together to the exact compatible protocol version.
 3. Run `cargo update` only for those packages, review the complete
-   `Cargo.lock` and `cargo tree -p mssql-tiberius-bridge` diffs, and repeat the
+   `Cargo.lock` and `cargo tree -p mssql-rs` diffs, and repeat the
    licence inventory below for every newly resolved package.
 4. Run `cargo audit`, unit tests, clippy, formatting, a release build, and the
    live SQL Server integration suite. The live suite must cover zero-row

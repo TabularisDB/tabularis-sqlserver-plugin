@@ -25,7 +25,7 @@
 
 A [Microsoft SQL Server](https://www.microsoft.com/sql-server) plugin for [Tabularis](https://github.com/TabularisDB/tabularis), the lightweight database management tool.
 
-This plugin enables Tabularis to connect to SQL Server instances, providing schema introspection, query execution, full CRUD, DDL, trigger and stored-routine management, BLOB handling, database-user management, and visual execution plans through a JSON-RPC 2.0 over stdio interface. It is written in Rust on top of Microsoft's [`mssql-tds`](https://github.com/microsoft/mssql-rust) protocol implementation (via [`mssql-tiberius-bridge`](https://crates.io/crates/mssql-tiberius-bridge)) with [`deadpool`](https://crates.io/crates/deadpool) connection pooling.
+This plugin enables Tabularis to connect to SQL Server instances, providing schema introspection, query execution, full CRUD, DDL, trigger and stored-routine management, BLOB handling, database-user management, and visual execution plans through a JSON-RPC 2.0 over stdio interface. It is written in Rust on top of Microsoft's [`mssql-tds`](https://github.com/microsoft/mssql-rs) protocol implementation and [`mssql-rs`](https://crates.io/crates/mssql-rs) with [`deadpool`](https://crates.io/crates/deadpool) connection pooling.
 
 > **Requires Tabularis v0.25.1-5 or later.** Plugin v1.0.0-beta.4 pairs native
 > SQL Server Generate SQL previews with the host extension from
@@ -59,7 +59,7 @@ This plugin enables Tabularis to connect to SQL Server instances, providing sche
 
 ## Features
 
-- Microsoft's `mssql-tds` protocol implementation through `mssql-tiberius-bridge`, with `deadpool` connection pooling, session reset (`sp_reset_connection`), startup scripts, and pool lifecycle handling
+- Microsoft's `mssql-rs` and `mssql-tds` libraries with `deadpool` connection pooling, native session reset and startup scripts
 - Schema, table, column, PK/FK, index, view, routine, and trigger introspection
 - Query execution with pagination, CTE/DML classification, multiple result sets, and session-preserving batches
 - Server session inspection, blocking chains, and session termination on compatible hosts
@@ -255,7 +255,7 @@ is rendered at SQL Server's `.000`, `.003`, or `.007` second granularity.
 Binary values in query grids use the host BLOB wire shape
 `BLOB:<bytes>:<mime>:<base64>` and the same shape is accepted by insert and
 update. SQL Server CLR UDTs (`HIERARCHYID`, `GEOGRAPHY`, and `GEOMETRY`) are
-losslessly displayed in that opaque binary shape because the TDS bridge does
+losslessly displayed in that opaque binary shape because the driver does
 not expose their type-specific value APIs. Protocol clients can write those
 columns with the explicit raw row-edit shape
 `{"value":"<SQL expression>","is_raw":true}`; ordinary values remain bound
@@ -365,8 +365,9 @@ The plugin is a standalone Rust binary that communicates with Tabularis through
 2. The plugin normalizes the discrete connection fields or connection string,
    then reuses a matching in-process `deadpool` pool.
 3. New sessions connect through Microsoft's `mssql-tds` implementation, run
-   the optional startup script, and are reset with `sp_reset_connection`
-   before reuse.
+   the optional startup script, and use the native TDS reset flag to clear
+   session state before reuse. The pool restores `READ COMMITTED` and reapplies
+   the startup script after each reset.
 4. Requests and responses stay on stdin and stdout; diagnostics go to stderr.
    The plugin opens no listening port and keeps no persistent state.
 

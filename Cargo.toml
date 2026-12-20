@@ -11,13 +11,9 @@ base64 = "0.23"
 chrono = "0.4"
 deadpool = "0.13"
 infer = "0.22"
-# SQL Server driver — Microsoft's mssql-tds protocol implementation behind a
-# tiberius-compatible API, pooled with deadpool. Keep the exact pin and update
-# alongside the directly used protocol crate when the bridge changes versions.
-mssql-tiberius-bridge = "=0.3.0"
-# Direct dependency on the underlying protocol crate (lib name `mssql_tds`):
-# the result-set traits used through `Client::inner_mut()` are not re-exported
-# by the bridge. Pinned in lockstep with its compatible published protocol API.
+# Keep Microsoft's driver and protocol pins aligned. The row, parameter and
+# authentication APIs must share the same TDS types.
+mssql-rs = "=0.5.0"
 mssql-tds = "=0.5.0"
 once_cell = "1"
 serde = { version = "1", features = ["derive"] }

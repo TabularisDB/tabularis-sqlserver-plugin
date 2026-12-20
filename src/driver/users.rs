@@ -7,9 +7,9 @@
 
 use std::collections::BTreeMap;
 
+use mssql_rs::{Row, ToSql};
 use mssql_tds::connection::tds_client::ExecuteOptions;
 use mssql_tds::message::transaction_management::TransactionIsolationLevel;
-use mssql_tiberius_bridge::Row;
 
 use crate::driver::helpers::bracket_quote;
 use crate::driver::pool::BridgeConnection;
@@ -374,7 +374,7 @@ async fn execute_transaction_batch(
 async fn query_bool(
     conn: &mut BridgeConnection,
     query: &str,
-    values: &[&dyn mssql_tiberius_bridge::ToSql],
+    values: &[&dyn ToSql],
 ) -> Result<bool, String> {
     Ok(conn
         .query(query, values)

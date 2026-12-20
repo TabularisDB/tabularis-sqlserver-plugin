@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use mssql_tiberius_bridge::ToSql;
+use mssql_rs::ToSql;
 
 use crate::driver::helpers::{
     bracket_quote, build_delete_composite_sql, build_insert_sql_with_expressions,
@@ -441,7 +441,7 @@ pub async fn insert_record(
     // Most values become parameters. The host may explicitly mark a value as
     // raw SQL (`{ "value": "...", "is_raw": true }`) for server-side type
     // constructors such as hierarchyid::Parse; raw values consume no marker.
-    let mut owned_params: Vec<Box<dyn mssql_tiberius_bridge::ToSql>> = Vec::new();
+    let mut owned_params: Vec<Box<dyn ToSql>> = Vec::new();
     let mut expressions = Vec::with_capacity(columns.len());
     for column in &columns {
         let value = &data[column];
@@ -467,8 +467,7 @@ pub async fn insert_record(
             needs_identity_insert,
         )
     };
-    let params_slice: Vec<&dyn mssql_tiberius_bridge::ToSql> =
-        owned_params.iter().map(|b| b.as_ref()).collect();
+    let params_slice: Vec<&dyn ToSql> = owned_params.iter().map(|b| b.as_ref()).collect();
 
     let result = conn
         .query(&sql, &params_slice)

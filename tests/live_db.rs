@@ -1887,6 +1887,21 @@ fn timeout_is_named_and_pool_replaces_the_cancelled_session() {
 }
 
 #[test]
+fn recycle_restores_read_committed_on_the_same_session() {
+    let mut plugin = Plugin::with_scratch_database();
+    let before = plugin.execute(
+        "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE; \
+         SELECT @@SPID, transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID",
+    );
+    let session_id = before["rows"][0][0].as_i64().expect("session id");
+    assert_eq!(before["rows"], json!([[session_id, 4]]));
+    let after = plugin.execute(
+        "SELECT @@SPID, transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID",
+    );
+    assert_eq!(after["rows"], json!([[session_id, 2]]));
+}
+
+#[test]
 fn recycle_clears_identity_showplan_transaction_and_temp_table_state() {
     let mut plugin = Plugin::with_scratch_database();
     plugin.reset_table(
