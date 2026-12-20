@@ -5,6 +5,7 @@
 //! modules (introspection, DDL, explain).
 
 use crate::models::ColumnDefinition;
+use mssql_rs::ToSql;
 
 /// Wrap an identifier in square brackets — the SQL Server convention that is
 /// safest for reserved words and for identifiers containing spaces, dots, or
@@ -190,9 +191,7 @@ pub fn escape_single_quoted(value: &str) -> String {
 /// site: the caller collects owned boxes once, then borrows from them when
 /// building the `&[&dyn ToSql]` slice required by `Client::execute` /
 /// `Client::query`.
-pub fn value_to_sql_param(
-    value: &serde_json::Value,
-) -> Result<Box<dyn mssql_tiberius_bridge::ToSql>, String> {
+pub fn value_to_sql_param(value: &serde_json::Value) -> Result<Box<dyn ToSql>, String> {
     match value {
         serde_json::Value::Null => Ok(Box::new(None::<String>)),
         serde_json::Value::Bool(value) => Ok(Box::new(*value)),
@@ -206,7 +205,7 @@ pub fn value_to_sql_param(
             } else {
                 number
                     .as_f64()
-                    .map(|value| Box::new(value) as Box<dyn mssql_tiberius_bridge::ToSql>)
+                    .map(|value| Box::new(value) as Box<dyn ToSql>)
                     .ok_or_else(|| format!("Invalid SQL Server numeric value: {number}"))
             }
         }

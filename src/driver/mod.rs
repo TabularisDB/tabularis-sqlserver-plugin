@@ -22,9 +22,8 @@ pub mod types;
 pub mod users;
 pub mod version;
 
+use mssql_rs::{row::RowSchema, Row};
 use mssql_tds::connection::tds_client::{ExecuteOptions, ResultSet, StatementResult};
-use mssql_tiberius_bridge::row::RowSchema;
-use mssql_tiberius_bridge::Row;
 
 use crate::models::{ConnectionParams, Pagination, QueryResult};
 use crate::pool_manager::{self, get_sqlserver_pool};
@@ -79,13 +78,9 @@ fn empty_query_result(columns: Vec<String>) -> QueryResult {
 
 /// Run `query` as a simple batch and collect its bounded result sets.
 ///
-/// Goes through the bridge's `inner_mut()` escape hatch instead of
-/// `simple_query().into_results()`: the bridge derives columns from rows, so
-/// a result set with zero rows would lose its column headers. Reading the
-/// result-set metadata directly preserves them, matching the behaviour the
-/// UI expects for empty SELECTs. This cannot be simulated faithfully without
-/// a TDS stream; SS-003 exercises zero-row headers here through simple,
-/// multi-result, batch-RPC, and paginated JSON-RPC calls.
+/// Read TDS metadata before collecting rows so empty SELECTs keep their
+/// column headers. The live suite exercises this through simple, multi-result,
+/// batch-RPC, and paginated JSON-RPC calls.
 async fn run_query_collecting(
     conn: &mut pool::BridgeConnection,
     query: &str,
@@ -188,7 +183,7 @@ async fn run_query_collecting(
 
 /// Pull the trailing [`helpers::AFFECTED_ROWS_COLUMN`] result set produced by
 /// a parameterized DML batch and return its count.
-pub fn affected_rows_from_query(result: mssql_tiberius_bridge::QueryResult) -> Result<u64, String> {
+pub fn affected_rows_from_query(result: pool::BufferedResults) -> Result<u64, String> {
     result
         .into_results()
         .last()

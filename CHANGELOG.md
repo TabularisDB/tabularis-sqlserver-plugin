@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade to Microsoft's `mssql-rs` and `mssql-tds` 0.5.0 together (#76).
+  Use the driver's native column mappings for fixed-width types and keep
+  explicit NTLM credentials available through the TDS client context.
+  Discard pooled connections after cancelled token acquisition.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

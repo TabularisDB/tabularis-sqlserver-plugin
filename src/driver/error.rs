@@ -1,8 +1,8 @@
 //! User-facing SQL Server error formatting and credential redaction.
 
 use deadpool::managed::{PoolError, TimeoutType};
+use mssql_rs::Error as BridgeError;
 use mssql_tds::error::{Error as TdsError, SqlErrorInfo};
-use mssql_tiberius_bridge::Error as BridgeError;
 
 use crate::models::ConnectionParams;
 
@@ -52,6 +52,9 @@ pub fn format_tds_error(error: &TdsError, ssl_mode: Option<&str>) -> String {
             format!("SQL Server connection failure: {error}")
         }
         TdsError::Security(_) => format!("SQL Server authentication failure: {error}"),
+        TdsError::TokenAcquisitionCancelled => {
+            format!("SQL Server authentication cancelled: {error}")
+        }
         TdsError::ProtocolError(_)
         | TdsError::OperationCancelledError(_)
         | TdsError::UsageError(_)
@@ -127,6 +130,7 @@ pub fn bridge_error_requires_discard(error: &BridgeError) -> bool {
                 | TdsError::TlsHandshakeError { .. }
                 | TdsError::TimeoutError(_)
                 | TdsError::OperationCancelledError(_)
+                | TdsError::TokenAcquisitionCancelled
                 | TdsError::SessionRecoveryFailed { .. }
                 | TdsError::SessionNotRecoverable(_)
                 | TdsError::ReconnectionValidationFailed(_)
@@ -210,6 +214,7 @@ mod tests {
             server_name: Some("fixture-server".into()),
             proc_name: Some("fixture_proc".into()),
             line_number: Some(line),
+            ..Default::default()
         }))
     }
 
@@ -239,6 +244,13 @@ mod tests {
                 "error {number}"
             );
         }
+    }
+
+    #[test]
+    fn cancelled_token_acquisition_discards_the_connection() {
+        let error = BridgeError::Tds(TdsError::TokenAcquisitionCancelled);
+        assert!(format_bridge_error(&error, None).contains("authentication cancelled"));
+        assert!(bridge_error_requires_discard(&error));
     }
 
     #[test]
