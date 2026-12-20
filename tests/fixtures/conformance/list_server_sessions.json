@@ -1,0 +1,17 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": [
+    {
+      "command": "SELECT",
+      "database": "tabularis_test",
+      "duration_ms": 120,
+      "host": "127.0.0.1:54321",
+      "id": "55",
+      "is_current": false,
+      "query": "WAITFOR DELAY '00:00:05'",
+      "state": "suspended (WAITFOR)",
+      "user": "sa"
+    }
+  ]
+}
