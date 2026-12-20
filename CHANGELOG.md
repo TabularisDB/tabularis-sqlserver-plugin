@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-20
+
 ### Changed
 
 - Upgrade to Microsoft's `mssql-rs` and `mssql-tds` 0.5.0 together (#76).
@@ -219,7 +221,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   regression coverage for pool identity, million-row truncation and concurrent
   responsiveness.
 
-[Unreleased]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.1...v1.0.2
