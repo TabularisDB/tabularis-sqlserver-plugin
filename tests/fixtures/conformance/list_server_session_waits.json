@@ -1,0 +1,13 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "status": "available",
+    "waits": [
+      {
+        "blocking_session_id": "55",
+        "waiting_session_id": "62"
+      }
+    ]
+  }
+}

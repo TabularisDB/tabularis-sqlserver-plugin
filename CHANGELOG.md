@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-08
+
+### Security
+
+- Update serde_json to 1.0.157 to fix three JSON deserialization advisories.
+- Update url to 2.5.9 to fix nested URL origin handling.
+- Update curve25519-dalek to 5.1.0 for the AVX-512 arithmetic fix.
+
 ## [1.0.2] - 2026-11-17
 
 ### Changed
