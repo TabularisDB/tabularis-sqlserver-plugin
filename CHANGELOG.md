@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
+### Added
+
+- Inspect SQL Server sessions, follow blocking chains, and terminate a
+  session by its validated SPID (#88). Idle sessions remain visible as
+  potential blockers without showing completed queries as active.
+- Distinguish missing permissions from an empty list of blocking waits.
+
+### Changed
+
+- Update `uuid` to 1.29.3, `sspi` to 0.24.0, and `rand` to 0.10.5
+  (#72, #85, #86).
+- Update the EXPLAIN parser's development dependencies to Vitest 5.1.2
+  and `@types/node` 26.6.12 (#78, #84).
+
+### Security
+
+- Update `p521` to 0.14.1 and `ecdsa` to 0.17.1 for RUSTSEC-2026-0662 (#88).
+
 ## [1.0.3] - 2026-12-08
 
 ### Security
@@ -192,7 +212,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   regression coverage for pool identity, million-row truncation and concurrent
   responsiveness.
 
-[Unreleased]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.3...v1.1.0
+[1.0.3]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.2...v1.0.3
+[1.0.2]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.0-beta.4...v1.0.1
 [1.0.0-beta.4]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.0-beta.3...v1.0.0-beta.4
 [1.0.0-beta.3]: https://github.com/TabularisDB/tabularis-sqlserver-plugin/compare/v1.0.0-beta.2...v1.0.0-beta.3
